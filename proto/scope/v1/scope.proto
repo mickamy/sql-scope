@@ -1,0 +1,35 @@
+syntax = "proto3";
+
+package scope.v1;
+
+import "google/protobuf/timestamp.proto";
+import "google/protobuf/duration.proto";
+
+message QueryEvent {
+  string id = 1;
+  int32 op = 2;
+  string query = 3;
+  repeated string args = 4;
+  google.protobuf.Timestamp start_time = 5;
+  google.protobuf.Duration duration = 6;
+  int64 rows_affected = 7;
+  string error = 8;
+  repeated Caller callers = 9;
+  string tx_id = 10;
+}
+
+message Caller {
+  string file = 1;
+  int32 line = 2;
+  string function = 3;
+}
+
+message WatchRequest {}
+
+message WatchResponse {
+  QueryEvent event = 1;
+}
+
+service ScopeService {
+  rpc Watch(WatchRequest) returns (stream WatchResponse);
+}
