@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mickamy/sql-scope/scope/clamp"
 	"github.com/mickamy/sql-scope/scope/event"
-	"github.com/mickamy/sql-scope/scope/internal/clamp"
 )
 
 // publisher is the interface used to generate IDs and publish query events.
