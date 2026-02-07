@@ -262,6 +262,13 @@ func (m Model) renderPreview() string {
 		lines = append(lines, "Error:    "+ev.GetError())
 	}
 
+	if callers := ev.GetCallers(); len(callers) > 0 {
+		lines = append(lines, "Callers:")
+		for _, c := range callers {
+			lines = append(lines, fmt.Sprintf("  %s:%d  %s", shortFile(c.GetFile()), c.GetLine(), shortFunc(c.GetFunction())))
+		}
+	}
+
 	if ev.GetTxId() != "" {
 		lines = append(lines, "Tx:       "+ev.GetTxId())
 	}
@@ -278,6 +285,25 @@ func (m Model) renderPreview() string {
 
 func opString(op int32) string {
 	return event.Op(op).String()
+}
+
+func shortFile(path string) string {
+	if i := strings.LastIndex(path, "/"); i >= 0 {
+		return path[i+1:]
+	}
+	return path
+}
+
+func shortFunc(name string) string {
+	// "github.com/foo/bar.Handler" → "Handler"
+	if i := strings.LastIndex(name, "/"); i >= 0 {
+		name = name[i+1:]
+	}
+	// "bar.Handler" → "Handler"
+	if i := strings.Index(name, "."); i >= 0 {
+		name = name[i+1:]
+	}
+	return name
 }
 
 func truncate(s string, maxLen int) string {
