@@ -70,6 +70,12 @@ func (s *Scope) GenerateID() string {
 	return fmt.Sprintf("q-%d", id)
 }
 
+// Subscribe returns a channel that receives published events
+// and an unsubscribe function.
+func (s *Scope) Subscribe() (<-chan event.Query, func()) {
+	return s.broker.Subscribe()
+}
+
 // SubscriberCount returns the number of active Watch subscribers.
 func (s *Scope) SubscriberCount() int {
 	return s.broker.SubscriberCount()

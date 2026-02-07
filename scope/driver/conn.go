@@ -51,11 +51,11 @@ func (c *conn) Close() error {
 func (c *conn) Begin() (driver.Tx, error) {
 	start := time.Now()
 	t, err := c.inner.Begin() //nolint:staticcheck // required by driver.Conn interface
-	publish(c.pub, event.OpBegin, "", nil, start, err, "")
+	txID := c.pub.GenerateID()
+	publish(c.pub, event.OpBegin, "", nil, start, err, txID)
 	if err != nil {
 		return nil, err
 	}
-	txID := c.pub.GenerateID()
 	return &tx{inner: t, pub: c.pub, txID: txID}, nil
 }
 
