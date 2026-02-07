@@ -44,3 +44,4 @@ lint:
 		exit 1; \
 	}
 	golangci-lint run
+	cd ./scope && golangci-lint run
