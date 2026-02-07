@@ -8,6 +8,12 @@ import (
 	"github.com/mickamy/sql-scope/scope/event"
 )
 
+var (
+	_ driver.Stmt             = (*stmt)(nil)
+	_ driver.StmtExecContext  = (*stmt)(nil)
+	_ driver.StmtQueryContext = (*stmt)(nil)
+)
+
 type stmt struct {
 	inner driver.Stmt
 	pub   publisher

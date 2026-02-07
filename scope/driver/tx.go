@@ -7,6 +7,8 @@ import (
 	"github.com/mickamy/sql-scope/scope/event"
 )
 
+var _ driver.Tx = (*tx)(nil)
+
 type tx struct {
 	inner driver.Tx
 	pub   publisher
