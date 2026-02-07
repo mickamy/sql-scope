@@ -37,6 +37,7 @@ clean:
 
 test:
 	go test -race ./...
+	cd ./scope && go test -race ./...
 
 lint:
 	@command -v golangci-lint >/dev/null 2>&1 || { \
