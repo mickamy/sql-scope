@@ -6,7 +6,7 @@ import (
 )
 
 // Op represents the type of database operation captured.
-type Op int
+type Op int32
 
 const (
 	OpQuery    Op = iota // db.Query / db.QueryContext
@@ -53,6 +53,6 @@ type Query struct {
 // Caller represents a frame in the application call stack.
 type Caller struct {
 	File     string
-	Line     int
+	Line     int32
 	Function string
 }
