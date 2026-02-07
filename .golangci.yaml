@@ -36,6 +36,11 @@ linters:
     - varnamelen       # Short, idiomatic names (i, k, v) are preferred in concise Go code
     - wsl              # Excessive whitespace enforcement often degrades code density and readability
     - wsl_v5           # Same as wsl; v5 variant also enforces excessive whitespace rules
+  exclusions:
+    rules:
+      - path: 'driver/'
+        linters:
+          - wrapcheck  # driver wrappers must return unwrapped errors for database/sql compatibility
 
 issues:
   max-issues-per-linter: 0
