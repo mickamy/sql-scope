@@ -3,6 +3,8 @@
 Real-time SQL query monitor for Go applications. Wraps `database/sql` drivers to capture every query, then streams them
 to an interactive terminal UI over gRPC.
 
+![demo](./docs/demo.gif)
+
 ```
 ┌──────────────────────────────────────────────────────────────────────────────┐
 │  Your Go app (database/sql)                                                  │
