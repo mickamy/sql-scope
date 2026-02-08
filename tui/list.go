@@ -6,6 +6,7 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/mickamy/sql-scope/highlight"
 	"github.com/mickamy/sql-scope/scope/event"
 )
 
@@ -200,7 +201,7 @@ func (m Model) renderTxPreview(dr displayRow, innerWidth int) string {
 		case event.OpBegin, event.OpCommit, event.OpRollback:
 		case event.OpQuery, event.OpExec, event.OpPrepare:
 			q := truncate(ev.GetQuery(), maxQueryLen)
-			lines = append(lines, fmt.Sprintf("  %-8s %s", op.String(), q))
+			lines = append(lines, fmt.Sprintf("  %-8s %s", op.String(), highlight.SQL(q)))
 		}
 	}
 
@@ -222,7 +223,7 @@ func (m Model) renderEventPreview(dr displayRow, innerWidth int) string {
 
 	if q := ev.GetQuery(); q != "" {
 		maxQueryLen := max(innerWidth-10, 20) // 10 = len("Query:    ")
-		lines = append(lines, "Query:    "+truncate(q, maxQueryLen))
+		lines = append(lines, "Query:    "+highlight.SQL(truncate(q, maxQueryLen)))
 	}
 
 	if len(ev.GetArgs()) > 0 {

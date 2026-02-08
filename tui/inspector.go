@@ -6,6 +6,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+
+	"github.com/mickamy/sql-scope/highlight"
 )
 
 func (m Model) updateInspect(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -132,8 +134,9 @@ func (m Model) inspectorTxLines(dr displayRow, innerWidth int) []string {
 		if q == "" {
 			q = "-"
 		}
+		q = highlight.SQL(q)
 		dur := formatDuration(ev.GetDuration())
-		lines = append(lines, fmt.Sprintf("  %-8s %-*s %s", op, max(innerWidth-34, 10), q, dur))
+		lines = append(lines, fmt.Sprintf("  %-8s %s %s", op, q, dur))
 	}
 
 	return lines
@@ -148,7 +151,7 @@ func (m Model) inspectorEventLines(dr displayRow) []string {
 	if q := ev.GetQuery(); q != "" {
 		lines = append(lines, "Query:")
 		for l := range strings.SplitSeq(q, "\n") {
-			lines = append(lines, "  "+strings.TrimSpace(l))
+			lines = append(lines, "  "+highlight.SQL(strings.TrimSpace(l)))
 		}
 	}
 
