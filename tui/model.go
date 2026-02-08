@@ -156,6 +156,7 @@ func (m Model) View() string {
 
 // Column widths.
 const (
+	colMarker   = 2
 	colOp       = 9
 	colDuration = 10
 	colTime     = 5
@@ -163,7 +164,7 @@ const (
 
 func (m Model) renderList(maxRows int) string {
 	innerWidth := max(m.width-4, 20)
-	colQuery := max(innerWidth-colOp-colDuration-colTime-3, 10)
+	colQuery := max(innerWidth-colMarker-colOp-colDuration-colTime-3, 10)
 
 	title := fmt.Sprintf(" sql-scope (%d queries) ", len(m.events))
 
@@ -171,14 +172,16 @@ func (m Model) renderList(maxRows int) string {
 		Border(lipgloss.RoundedBorder()).
 		Width(innerWidth)
 
+	dataRows := max(maxRows-1, 1) // -1 for header row
+
 	start := 0
-	if len(m.events) > maxRows {
-		start = max(m.cursor-maxRows/2, 0)
-		if start+maxRows > len(m.events) {
-			start = len(m.events) - maxRows
+	if len(m.events) > dataRows {
+		start = max(m.cursor-dataRows/2, 0)
+		if start+dataRows > len(m.events) {
+			start = len(m.events) - dataRows
 		}
 	}
-	end := min(start+maxRows, len(m.events))
+	end := min(start+dataRows, len(m.events))
 
 	header := fmt.Sprintf("  %-*s %-*s %*s %*s",
 		colOp, "Op",
@@ -188,7 +191,7 @@ func (m Model) renderList(maxRows int) string {
 	)
 
 	var rows []string
-	rows = append(rows, header)
+	rows = append(rows, lipgloss.NewStyle().Bold(true).Render(header))
 	for i := start; i < end; i++ {
 		ev := m.events[i]
 		marker := "  "
@@ -213,22 +216,19 @@ func (m Model) renderList(maxRows int) string {
 		rows = append(rows, row)
 	}
 
-	border = border.BorderForeground(lipgloss.Color("240"))
+	borderColor := lipgloss.Color("240")
+	border = border.BorderForeground(borderColor)
 	content := strings.Join(rows, "\n")
-
-	titleStyle := lipgloss.NewStyle().Bold(true)
-	titleStr := titleStyle.Render(title)
 
 	box := border.Render(content)
 	lines := strings.Split(box, "\n")
 	if len(lines) > 0 {
-		topBorder := lines[0]
-		runes := []rune(topBorder)
-		titleRunes := []rune(titleStr)
-		if len(runes) > len(titleRunes)+2 {
-			copy(runes[2:], titleRunes)
-		}
-		lines[0] = string(runes)
+		borderFg := lipgloss.NewStyle().Foreground(borderColor)
+		titleStyle := lipgloss.NewStyle().Bold(true)
+		dashes := max(innerWidth-len([]rune(title)), 0)
+		lines[0] = borderFg.Render("╭") +
+			titleStyle.Render(title) +
+			borderFg.Render(strings.Repeat("─", dashes)+"╮")
 		box = strings.Join(lines, "\n")
 	}
 
