@@ -32,6 +32,10 @@ func (m Model) updateInspect(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.startExplain(explain.Explain)
 	case "X":
 		return m.startExplain(explain.Analyze)
+	case "e":
+		return m.startEditExplain(explain.Explain)
+	case "E":
+		return m.startEditExplain(explain.Analyze)
 	case "j", "down":
 		maxScroll := max(len(m.inspectLines())-m.inspectVisibleRows(), 0)
 		if m.inspectScroll < maxScroll {
@@ -109,7 +113,7 @@ func (m Model) renderInspector() string {
 		borderFg := lipgloss.NewStyle().Foreground(borderColor)
 		help := " q: back  j/k: scroll"
 		if m.dsn != "" {
-			help += "  x/X: explain/analyze"
+			help += "  x/X: explain/analyze  e/E: edit+explain"
 		}
 		help += " "
 		dashes := max(innerWidth-len([]rune(help)), 0)

@@ -51,6 +51,15 @@ func (m Model) updateExplain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "l", "right":
 		m.explainHScroll++
 		return m, nil
+	case "e", "E":
+		if m.dsn == "" || m.explainQuery == "" {
+			return m, nil
+		}
+		mode := explain.Explain
+		if msg.String() == "E" {
+			mode = explain.Analyze
+		}
+		return m, openEditor(m.explainQuery, m.explainArgs, mode)
 	}
 	return m, nil
 }
@@ -112,7 +121,7 @@ func (m Model) renderExplain() string {
 
 	if n := len(boxLines); n > 0 {
 		borderFg := lipgloss.NewStyle().Foreground(borderColor)
-		help := " q: back  j/k/h/l: scroll "
+		help := " q: back  j/k/h/l: scroll  e/E: edit+explain "
 		dashes := max(innerWidth-len([]rune(help)), 0)
 		boxLines[n-1] = borderFg.Render("╰") +
 			lipgloss.NewStyle().Faint(true).Render(help) +

@@ -63,6 +63,8 @@ type Model struct {
 	explainScroll  int
 	explainHScroll int
 	explainMode    explain.Mode
+	explainQuery   string
+	explainArgs    []string
 }
 
 // eventMsg carries a received QueryEvent from the gRPC stream.
@@ -153,6 +155,29 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.explainErr = msg.err
 		return m, nil
 
+	case editorResultMsg:
+		if msg.err != nil {
+			m.view = viewExplain
+			m.explainResult = nil
+			m.explainErr = msg.err
+			m.explainScroll = 0
+			m.explainHScroll = 0
+			m.explainMode = msg.mode
+			return m, nil
+		}
+		if msg.query == "" {
+			return m, nil // cancelled
+		}
+		m.view = viewExplain
+		m.explainResult = nil
+		m.explainErr = nil
+		m.explainScroll = 0
+		m.explainHScroll = 0
+		m.explainMode = msg.mode
+		m.explainQuery = msg.query
+		m.explainArgs = msg.args
+		return m, runExplain(m.dsn, m.explainClient, msg.mode, msg.query, msg.args)
+
 	case tea.KeyMsg:
 		switch m.view {
 		case viewInspect:
@@ -197,7 +222,7 @@ func (m Model) View() string {
 
 	help := "  q: quit  j/k: navigate  space: toggle tx  enter: inspect"
 	if m.dsn != "" {
-		help += "  x/X: explain/analyze"
+		help += "  x/X: explain/analyze  e/E: edit+explain"
 	}
 
 	return strings.Join([]string{
@@ -348,6 +373,12 @@ func (m Model) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			mode = explain.Analyze
 		}
 		return m.startExplain(mode)
+	case "e", "E":
+		mode := explain.Explain
+		if msg.String() == "E" {
+			mode = explain.Analyze
+		}
+		return m.startEditExplain(mode)
 	case " ":
 		if txID := m.cursorTxID(); txID != "" {
 			m.collapsed[txID] = !m.collapsed[txID]
@@ -378,6 +409,25 @@ func (m Model) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m Model) startEditExplain(mode explain.Mode) (tea.Model, tea.Cmd) {
+	ev := m.cursorEvent()
+	if ev == nil || ev.GetQuery() == "" {
+		return m, nil
+	}
+
+	if m.dsn == "" {
+		m.view = viewExplain
+		m.explainResult = nil
+		m.explainErr = errors.New("DATABASE_URL is not set")
+		m.explainScroll = 0
+		m.explainHScroll = 0
+		m.explainMode = mode
+		return m, nil
+	}
+
+	return m, openEditor(ev.GetQuery(), ev.GetArgs(), mode)
+}
+
 func (m Model) startExplain(mode explain.Mode) (tea.Model, tea.Cmd) {
 	ev := m.cursorEvent()
 	if ev == nil || ev.GetQuery() == "" {
@@ -400,5 +450,7 @@ func (m Model) startExplain(mode explain.Mode) (tea.Model, tea.Cmd) {
 	m.explainScroll = 0
 	m.explainHScroll = 0
 	m.explainMode = mode
+	m.explainQuery = ev.GetQuery()
+	m.explainArgs = ev.GetArgs()
 	return m, runExplain(m.dsn, m.explainClient, mode, ev.GetQuery(), ev.GetArgs())
 }
