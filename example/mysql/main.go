@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"sync"
 	"time"
 
 	_ "github.com/go-sql-driver/mysql"
@@ -61,6 +62,7 @@ func run() error {
 	for i := 1; ; i++ {
 		doQueries(ctx, db, i)
 		doTransaction(ctx, db, i)
+		doConcurrentTransactions(ctx, db, i)
 		doLongQuery(ctx, db, i)
 
 		select {
@@ -134,6 +136,26 @@ func doTransaction(ctx context.Context, db *sql.DB, i int) {
 	}
 
 	fmt.Printf("[%d] tx committed %s (total: %d)\n", i, name, count)
+}
+
+func doConcurrentTransactions(ctx context.Context, db *sql.DB, i int) {
+	var wg sync.WaitGroup
+	for g := range 3 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			tx, err := db.BeginTx(ctx, nil)
+			if err != nil {
+				return
+			}
+			defer func() { _ = tx.Rollback() }()
+
+			name := fmt.Sprintf("concurrent-%d-%d", i, g)
+			_, _ = tx.ExecContext(ctx, "INSERT INTO users (name) VALUES (?)", name)
+			_ = tx.Commit()
+		}()
+	}
+	wg.Wait()
 }
 
 func doLongQuery(ctx context.Context, db *sql.DB, i int) {

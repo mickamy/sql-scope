@@ -3,12 +3,14 @@ package tui
 import (
 	"context"
 	"fmt"
+	"hash/fnv"
 	"regexp"
 	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/mickamy/sql-scope/scope/clamp"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/protobuf/types/known/durationpb"
@@ -18,11 +20,25 @@ import (
 	scopev1 "github.com/mickamy/sql-scope/scope/gen/scope/v1"
 )
 
+type rowKind int
+
+const (
+	rowEvent rowKind = iota
+	rowTxSummary
+)
+
+type displayRow struct {
+	kind     rowKind
+	eventIdx int    // rowEvent: index into Model.events
+	txID     string // rowTxSummary: transaction ID
+	events   []int  // rowTxSummary: indices of all events in this tx (order preserved)
+}
+
 // Model is the Bubble Tea model for the sql-scope TUI.
 type Model struct {
 	target        string
 	events        []*scopev1.QueryEvent
-	cursor        int
+	cursor        int // index into displayRows
 	follow        bool
 	width         int
 	height        int
@@ -31,6 +47,9 @@ type Model struct {
 	stream        scopev1.ScopeService_WatchClient
 	inspect       bool
 	inspectScroll int
+	collapsed     map[string]bool // true = tx is collapsed
+	displayRows   []displayRow
+	txColorMap    map[string]lipgloss.Color // tx ID → color (assigned by appearance order)
 }
 
 // eventMsg carries a received QueryEvent from the gRPC stream.
@@ -48,8 +67,9 @@ type connectedMsg struct {
 // New creates a new Model targeting the given scope server address.
 func New(target string) Model {
 	return Model{
-		target: target,
-		follow: true,
+		target:    target,
+		follow:    true,
+		collapsed: make(map[string]bool),
 	}
 }
 
@@ -94,8 +114,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case eventMsg:
 		m.events = append(m.events, msg.Event)
+		m.displayRows, m.txColorMap = rebuildDisplayRows(m.events, m.collapsed)
 		if m.follow {
-			m.cursor = len(m.events) - 1
+			m.cursor = max(len(m.displayRows)-1, 0)
 		}
 		return m, recvEvent(m.stream)
 
@@ -114,16 +135,28 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, tea.Quit
 		case "enter":
-			if len(m.events) > 0 {
+			if len(m.displayRows) > 0 {
 				m.inspect = true
 				m.inspectScroll = 0
 			}
 			return m, nil
+		case " ":
+			if txID := m.cursorTxID(); txID != "" {
+				m.collapsed[txID] = !m.collapsed[txID]
+				m.displayRows, m.txColorMap = rebuildDisplayRows(m.events, m.collapsed)
+				for i, r := range m.displayRows {
+					if r.kind == rowTxSummary && r.txID == txID {
+						m.cursor = i
+						break
+					}
+				}
+			}
+			return m, nil
 		case "j", "down":
-			if len(m.events) > 0 && m.cursor < len(m.events)-1 {
+			if len(m.displayRows) > 0 && m.cursor < len(m.displayRows)-1 {
 				m.cursor++
 			}
-			if len(m.events) > 0 && m.cursor == len(m.events)-1 {
+			if len(m.displayRows) > 0 && m.cursor == len(m.displayRows)-1 {
 				m.follow = true
 			}
 			return m, nil
@@ -166,17 +199,132 @@ func (m Model) View() string {
 	return strings.Join([]string{
 		m.renderList(listHeight),
 		m.renderPreview(),
-		"  q: quit  j/k: navigate  enter: inspect",
+		"  q: quit  j/k: navigate  space: toggle tx  enter: inspect",
 	}, "\n")
+}
+
+func rebuildDisplayRows(events []*scopev1.QueryEvent, collapsed map[string]bool) ([]displayRow, map[string]lipgloss.Color) {
+	var rows []displayRow
+	seenTx := make(map[string]bool)
+	colorMap := make(map[string]lipgloss.Color)
+	txCount := 0
+
+	for i := range events {
+		ev := events[i]
+		txID := ev.GetTxId()
+
+		switch {
+		case txID != "" && event.Op(ev.GetOp()) == event.OpBegin && !seenTx[txID]:
+			seenTx[txID] = true
+			colorMap[txID] = txColors[txCount%len(txColors)]
+			txCount++
+			// Collect all events with this txID.
+			var indices []int
+			for j := range events {
+				if events[j].GetTxId() == txID {
+					indices = append(indices, j)
+				}
+			}
+			rows = append(rows, displayRow{
+				kind:   rowTxSummary,
+				txID:   txID,
+				events: indices,
+			})
+			if !collapsed[txID] {
+				for _, j := range indices {
+					rows = append(rows, displayRow{
+						kind:     rowEvent,
+						eventIdx: j,
+					})
+				}
+			}
+		case txID != "" && seenTx[txID]:
+			// Already handled by summary — skip.
+		default:
+			// Non-tx event.
+			rows = append(rows, displayRow{
+				kind:     rowEvent,
+				eventIdx: i,
+			})
+		}
+	}
+
+	return rows, colorMap
 }
 
 // Column widths.
 const (
-	colMarker   = 2
+	colMarker   = 4 // "▶ " or "▾ " (2) + indent/space (2)
 	colOp       = 9
 	colDuration = 10
 	colTime     = 5
 )
+
+// txColors is a palette for coloring transaction rows.
+var txColors = []lipgloss.Color{"6", "3", "5", "2", "4", "1"}
+
+// txColor returns a deterministic color for the given transaction ID.
+func txColor(txID string) lipgloss.Color {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(txID))
+	return txColors[h.Sum32()%clamp.Uint32(len(txColors))]
+}
+
+// txQueryCount returns the number of non-lifecycle (Begin/Commit/Rollback) events in a tx.
+func (m Model) txQueryCount(indices []int) int {
+	n := 0
+	for _, idx := range indices {
+		switch event.Op(m.events[idx].GetOp()) {
+		case event.OpBegin, event.OpCommit, event.OpRollback:
+		case event.OpQuery, event.OpExec, event.OpPrepare:
+			n++
+		}
+	}
+	return n
+}
+
+// txWallDuration returns the wall-clock duration from the first event's StartTime
+// to the last event's StartTime + Duration.
+func (m Model) txWallDuration(indices []int) time.Duration {
+	if len(indices) == 0 {
+		return 0
+	}
+	first := m.events[indices[0]]
+	last := m.events[indices[len(indices)-1]]
+
+	start := first.GetStartTime().AsTime()
+	end := last.GetStartTime().AsTime().Add(last.GetDuration().AsDuration())
+	return end.Sub(start)
+}
+
+// cursorTxID returns the tx ID for the current cursor row, or "" if not tx-related.
+func (m Model) cursorTxID() string {
+	if m.cursor < 0 || m.cursor >= len(m.displayRows) {
+		return ""
+	}
+	dr := m.displayRows[m.cursor]
+	switch dr.kind {
+	case rowTxSummary:
+		return dr.txID
+	case rowEvent:
+		return m.events[dr.eventIdx].GetTxId()
+	}
+	return ""
+}
+
+// isTxChild returns true if the display row at index i is an event that belongs
+// to a tx summary (i.e. the preceding summary row exists).
+func (m Model) isTxChild(drIdx int) bool {
+	if drIdx < 0 || drIdx >= len(m.displayRows) {
+		return false
+	}
+	dr := m.displayRows[drIdx]
+	if dr.kind != rowEvent {
+		return false
+	}
+	ev := m.events[dr.eventIdx]
+	return ev.GetTxId() != ""
+}
 
 func (m Model) renderList(maxRows int) string {
 	innerWidth := max(m.width-4, 20)
@@ -191,15 +339,15 @@ func (m Model) renderList(maxRows int) string {
 	dataRows := max(maxRows-1, 1) // -1 for header row
 
 	start := 0
-	if len(m.events) > dataRows {
+	if len(m.displayRows) > dataRows {
 		start = max(m.cursor-dataRows/2, 0)
-		if start+dataRows > len(m.events) {
-			start = len(m.events) - dataRows
+		if start+dataRows > len(m.displayRows) {
+			start = len(m.displayRows) - dataRows
 		}
 	}
-	end := min(start+dataRows, len(m.events))
+	end := min(start+dataRows, len(m.displayRows))
 
-	header := fmt.Sprintf("  %-*s %-*s %*s %*s",
+	header := fmt.Sprintf("    %-*s %-*s %*s %*s",
 		colOp, "Op",
 		colQuery, "Query",
 		colDuration, "Duration",
@@ -209,27 +357,15 @@ func (m Model) renderList(maxRows int) string {
 	var rows []string
 	rows = append(rows, lipgloss.NewStyle().Bold(true).Render(header))
 	for i := start; i < end; i++ {
-		ev := m.events[i]
-		marker := "  "
-		if i == m.cursor {
-			marker = "▶ "
-		}
-		op := opString(ev.GetOp())
-		q := truncate(ev.GetQuery(), colQuery)
-		if q == "" {
-			q = "-"
-		}
-		dur := formatDuration(ev.GetDuration())
-		t := formatTime(ev.GetStartTime())
+		dr := m.displayRows[i]
+		isCursor := i == m.cursor
 
-		row := fmt.Sprintf("%s%-*s %-*s %*s %*s",
-			marker,
-			colOp, op,
-			colQuery, q,
-			colDuration, dur,
-			colTime, t,
-		)
-		rows = append(rows, row)
+		switch dr.kind {
+		case rowTxSummary:
+			rows = append(rows, m.renderTxSummaryRow(dr, isCursor, colQuery))
+		case rowEvent:
+			rows = append(rows, m.renderEventRow(dr, i, isCursor, colQuery))
+		}
 	}
 
 	borderColor := lipgloss.Color("240")
@@ -251,14 +387,141 @@ func (m Model) renderList(maxRows int) string {
 	return box
 }
 
+func (m Model) renderTxSummaryRow(dr displayRow, isCursor bool, colQuery int) string {
+	marker := "  "
+	if isCursor {
+		marker = "▶ "
+	}
+
+	chevron := "▾ "
+	if m.collapsed[dr.txID] {
+		chevron = "▸ "
+	}
+
+	nq := m.txQueryCount(dr.events)
+	label := fmt.Sprintf("%d queries", nq)
+	if nq == 1 {
+		label = "1 query"
+	}
+
+	dur := formatDurationValue(m.txWallDuration(dr.events))
+	t := formatTime(m.events[dr.events[0]].GetStartTime())
+
+	styled := lipgloss.NewStyle().Foreground(m.txColorMap[dr.txID])
+
+	return fmt.Sprintf("%s%s%s %-*s %*s %*s",
+		marker,
+		styled.Render(chevron),
+		padRight(styled.Render("Tx"), colOp),
+		colQuery, label,
+		colDuration, dur,
+		colTime, t,
+	)
+}
+
+func (m Model) renderEventRow(dr displayRow, drIdx int, isCursor bool, colQuery int) string {
+	ev := m.events[dr.eventIdx]
+	marker := "  "
+	if isCursor {
+		marker = "▶ "
+	}
+
+	op := opString(ev.GetOp())
+	dur := formatDuration(ev.GetDuration())
+	t := formatTime(ev.GetStartTime())
+
+	indent := "  " // non-tx: align with chevron space
+	cq := colQuery
+	if m.isTxChild(drIdx) {
+		indent = "    " // tx child: extra indent
+		cq = max(colQuery-2, 1)
+	}
+
+	q := truncate(ev.GetQuery(), cq)
+	if q == "" {
+		q = "-"
+	}
+
+	if m.isTxChild(drIdx) {
+		styled := lipgloss.NewStyle().Foreground(m.txColorMap[ev.GetTxId()])
+		return fmt.Sprintf("%s%s%s %-*s %*s %*s",
+			marker,
+			indent,
+			padRight(styled.Render(op), colOp),
+			cq, q,
+			colDuration, dur,
+			colTime, t,
+		)
+	}
+
+	return fmt.Sprintf("%s%s%-*s %-*s %*s %*s",
+		marker,
+		indent,
+		colOp, op,
+		cq, q,
+		colDuration, dur,
+		colTime, t,
+	)
+}
+
 func (m Model) renderPreview() string {
 	innerWidth := max(m.width-4, 20)
 
-	if m.cursor < 0 || m.cursor >= len(m.events) {
+	if m.cursor < 0 || m.cursor >= len(m.displayRows) {
 		return ""
 	}
 
-	ev := m.events[m.cursor]
+	dr := m.displayRows[m.cursor]
+
+	switch dr.kind {
+	case rowTxSummary:
+		return m.renderTxPreview(dr, innerWidth)
+	case rowEvent:
+		return m.renderEventPreview(dr, innerWidth)
+	}
+
+	return ""
+}
+
+func (m Model) renderTxPreview(dr displayRow, innerWidth int) string {
+	nq := m.txQueryCount(dr.events)
+	dur := m.txWallDuration(dr.events)
+
+	var lines []string
+	lines = append(lines, "Type:     Transaction")
+
+	label := fmt.Sprintf("%d queries", nq)
+	if nq == 1 {
+		label = "1 query"
+	}
+	lines = append(lines, "Queries:  "+label)
+	lines = append(lines, "Duration: "+formatDurationValue(dur))
+	lines = append(lines, "Tx:       "+dr.txID)
+
+	maxQueryLen := max(innerWidth-14, 20) // 14 = len("  Query   ") + padding
+	for _, idx := range dr.events {
+		ev := m.events[idx]
+		op := event.Op(ev.GetOp())
+		switch op {
+		case event.OpBegin, event.OpCommit, event.OpRollback:
+		case event.OpQuery, event.OpExec, event.OpPrepare:
+			q := truncate(ev.GetQuery(), maxQueryLen)
+			lines = append(lines, fmt.Sprintf("  %-8s %s", op.String(), q))
+		}
+	}
+
+	content := strings.Join(lines, "\n")
+
+	border := lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		Width(innerWidth).
+		BorderForeground(lipgloss.Color("240"))
+
+	return border.Render(content)
+}
+
+func (m Model) renderEventPreview(dr displayRow, innerWidth int) string {
+	ev := m.events[dr.eventIdx]
 
 	var lines []string
 	lines = append(lines, "Op:       "+opString(ev.GetOp()))
@@ -326,46 +589,18 @@ func (m Model) renderInspector() string {
 	// -4 for top/bottom border and help line padding
 	visibleRows := max(m.height-4, 3)
 
-	ev := m.events[m.cursor]
+	if m.cursor < 0 || m.cursor >= len(m.displayRows) {
+		return ""
+	}
+
+	dr := m.displayRows[m.cursor]
 
 	var lines []string
-	lines = append(lines, "Op:       "+opString(ev.GetOp()))
-
-	if q := ev.GetQuery(); q != "" {
-		lines = append(lines, "Query:")
-		for l := range strings.SplitSeq(q, "\n") {
-			lines = append(lines, "  "+strings.TrimSpace(l))
-		}
-	}
-
-	if len(ev.GetArgs()) > 0 {
-		lines = append(lines,
-			fmt.Sprintf("Args:     [%s]", strings.Join(ev.GetArgs(), ", ")))
-	}
-
-	lines = append(lines, "Duration: "+formatDuration(ev.GetDuration()))
-	lines = append(lines, "Time:     "+formatTimeFull(ev.GetStartTime()))
-
-	if ev.GetRowsAffected() > 0 {
-		lines = append(lines, fmt.Sprintf("Rows:     %d", ev.GetRowsAffected()))
-	}
-
-	if ev.GetError() != "" {
-		lines = append(lines, "Error:    "+ev.GetError())
-	}
-
-	if callers := ev.GetCallers(); len(callers) > 0 {
-		lines = append(lines, "Callers:")
-		for _, c := range callers {
-			lines = append(lines, fmt.Sprintf(
-				"  %s:%d  %s",
-				shortFile(c.GetFile()), c.GetLine(), shortFunc(c.GetFunction()),
-			))
-		}
-	}
-
-	if ev.GetTxId() != "" {
-		lines = append(lines, "Tx:       "+ev.GetTxId())
+	switch dr.kind {
+	case rowTxSummary:
+		lines = m.inspectorTxLines(dr, innerWidth)
+	case rowEvent:
+		lines = m.inspectorEventLines(dr)
 	}
 
 	// clamp scroll
@@ -410,6 +645,84 @@ func (m Model) renderInspector() string {
 	return strings.Join(boxLines, "\n")
 }
 
+func (m Model) inspectorTxLines(dr displayRow, innerWidth int) []string {
+	nq := m.txQueryCount(dr.events)
+	dur := m.txWallDuration(dr.events)
+
+	lines := make([]string, 0, 7+len(dr.events))
+	lines = append(lines, "Type:     Transaction")
+
+	label := fmt.Sprintf("%d queries", nq)
+	if nq == 1 {
+		label = "1 query"
+	}
+	lines = append(lines, "Queries:  "+label)
+	lines = append(lines, "Duration: "+formatDurationValue(dur))
+	lines = append(lines, "Time:     "+formatTimeFull(m.events[dr.events[0]].GetStartTime()))
+	lines = append(lines, "Tx:       "+dr.txID)
+
+	lines = append(lines, "")
+	lines = append(lines, "Events:")
+	for _, idx := range dr.events {
+		ev := m.events[idx]
+		op := opString(ev.GetOp())
+		q := truncate(ev.GetQuery(), max(innerWidth-24, 20))
+		if q == "" {
+			q = "-"
+		}
+		dur := formatDuration(ev.GetDuration())
+		lines = append(lines, fmt.Sprintf("  %-8s %-*s %s", op, max(innerWidth-34, 10), q, dur))
+	}
+
+	return lines
+}
+
+func (m Model) inspectorEventLines(dr displayRow) []string {
+	ev := m.events[dr.eventIdx]
+
+	var lines []string
+	lines = append(lines, "Op:       "+opString(ev.GetOp()))
+
+	if q := ev.GetQuery(); q != "" {
+		lines = append(lines, "Query:")
+		for l := range strings.SplitSeq(q, "\n") {
+			lines = append(lines, "  "+strings.TrimSpace(l))
+		}
+	}
+
+	if len(ev.GetArgs()) > 0 {
+		lines = append(lines,
+			fmt.Sprintf("Args:     [%s]", strings.Join(ev.GetArgs(), ", ")))
+	}
+
+	lines = append(lines, "Duration: "+formatDuration(ev.GetDuration()))
+	lines = append(lines, "Time:     "+formatTimeFull(ev.GetStartTime()))
+
+	if ev.GetRowsAffected() > 0 {
+		lines = append(lines, fmt.Sprintf("Rows:     %d", ev.GetRowsAffected()))
+	}
+
+	if ev.GetError() != "" {
+		lines = append(lines, "Error:    "+ev.GetError())
+	}
+
+	if callers := ev.GetCallers(); len(callers) > 0 {
+		lines = append(lines, "Callers:")
+		for _, c := range callers {
+			lines = append(lines, fmt.Sprintf(
+				"  %s:%d  %s",
+				shortFile(c.GetFile()), c.GetLine(), shortFunc(c.GetFunction()),
+			))
+		}
+	}
+
+	if ev.GetTxId() != "" {
+		lines = append(lines, "Tx:       "+ev.GetTxId())
+	}
+
+	return lines
+}
+
 func formatTimeFull(t *timestamppb.Timestamp) string {
 	if t == nil {
 		return "-"
@@ -440,6 +753,14 @@ func shortFunc(name string) string {
 	return name
 }
 
+func padRight(s string, width int) string {
+	w := lipgloss.Width(s)
+	if w >= width {
+		return s
+	}
+	return s + strings.Repeat(" ", width-w)
+}
+
 var reSpaces = regexp.MustCompile(`\s+`)
 
 func truncate(s string, maxLen int) string {
@@ -457,7 +778,10 @@ func formatDuration(d *durationpb.Duration) string {
 	if d == nil {
 		return "-"
 	}
-	dur := d.AsDuration()
+	return formatDurationValue(d.AsDuration())
+}
+
+func formatDurationValue(dur time.Duration) string {
 	switch {
 	case dur < time.Millisecond:
 		us := float64(dur.Microseconds())
