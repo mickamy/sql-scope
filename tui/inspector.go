@@ -1,14 +1,17 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/mickamy/sql-scope/clipboard"
 	"github.com/mickamy/sql-scope/explain"
 	"github.com/mickamy/sql-scope/highlight"
+	"github.com/mickamy/sql-scope/query"
 )
 
 func (m Model) updateInspect(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -32,6 +35,20 @@ func (m Model) updateInspect(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.startExplain(explain.Explain)
 	case "X":
 		return m.startExplain(explain.Analyze)
+	case "c":
+		ev := m.cursorEvent()
+		if ev == nil || ev.GetQuery() == "" {
+			return m, nil
+		}
+		_ = clipboard.Copy(context.Background(), ev.GetQuery())
+		return m, nil
+	case "C":
+		ev := m.cursorEvent()
+		if ev == nil || ev.GetQuery() == "" {
+			return m, nil
+		}
+		_ = clipboard.Copy(context.Background(), query.Bind(ev.GetQuery(), ev.GetArgs()))
+		return m, nil
 	case "e":
 		return m.startEditExplain(explain.Explain)
 	case "E":
@@ -111,7 +128,7 @@ func (m Model) renderInspector() string {
 	// Replace bottom border with help
 	if n := len(boxLines); n > 0 {
 		borderFg := lipgloss.NewStyle().Foreground(borderColor)
-		help := " q: back  j/k: scroll"
+		help := " q: back  j/k: scroll  c: copy query  C: copy with args"
 		if m.dsn != "" {
 			help += "  x/X: explain/analyze  e/E: edit+explain"
 		}

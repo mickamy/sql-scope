@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/mickamy/sql-scope/clipboard"
 	"github.com/mickamy/sql-scope/explain"
 	"github.com/mickamy/sql-scope/highlight"
 )
@@ -55,6 +56,12 @@ func (m Model) updateExplain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.explainHScroll < maxHScroll {
 			m.explainHScroll++
 		}
+		return m, nil
+	case "c":
+		if m.explainResult == nil {
+			return m, nil
+		}
+		_ = clipboard.Copy(context.Background(), m.explainResult.Plan)
 		return m, nil
 	case "e", "E":
 		if m.dsn == "" || m.explainQuery == "" {
@@ -136,7 +143,7 @@ func (m Model) renderExplain() string {
 
 	if n := len(boxLines); n > 0 {
 		borderFg := lipgloss.NewStyle().Foreground(borderColor)
-		help := " q: back  j/k/h/l: scroll  e/E: edit+explain "
+		help := " q: back  j/k/h/l: scroll  c: copy  e/E: edit+explain "
 		dashes := max(innerWidth-len([]rune(help)), 0)
 		boxLines[n-1] = borderFg.Render("╰") +
 			lipgloss.NewStyle().Faint(true).Render(help) +

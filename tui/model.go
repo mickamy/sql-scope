@@ -67,8 +67,6 @@ type Model struct {
 	explainMode    explain.Mode
 	explainQuery   string
 	explainArgs    []string
-
-	statusMsg string
 }
 
 // eventMsg carries a received QueryEvent from the gRPC stream.
@@ -183,7 +181,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, runExplain(m.dsn, m.explainClient, msg.mode, msg.query, msg.args)
 
 	case tea.KeyMsg:
-		m.statusMsg = ""
 		switch m.view {
 		case viewInspect:
 			return m.updateInspect(msg)
@@ -225,21 +222,16 @@ func (m Model) View() string {
 
 	listHeight := max(m.height-12, 3)
 
-	help := "  q: quit  j/k: navigate  space: toggle tx  enter: inspect  c: copy"
+	help := "  q: quit  j/k: navigate  space: toggle tx  enter: inspect  c: copy query  C: copy with args"
 	if m.dsn != "" {
 		help += "  x/X: explain/analyze  e/E: edit+explain"
 	}
 
-	parts := []string{
+	return strings.Join([]string{
 		m.renderList(listHeight),
 		m.renderPreview(),
-	}
-	if m.statusMsg != "" {
-		parts = append(parts, m.statusMsg)
-	}
-	parts = append(parts, help)
-
-	return strings.Join(parts, "\n")
+		help,
+	}, "\n")
 }
 
 func rebuildDisplayRows(
@@ -394,11 +386,14 @@ func (m Model) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if ev == nil || ev.GetQuery() == "" {
 			return m, nil
 		}
-		if err := clipboard.Copy(context.Background(), query.Bind(ev.GetQuery(), ev.GetArgs())); err != nil {
-			m.statusMsg = "Copy failed: " + err.Error()
-		} else {
-			m.statusMsg = "Copied to clipboard"
+		_ = clipboard.Copy(context.Background(), ev.GetQuery())
+		return m, nil
+	case "C":
+		ev := m.cursorEvent()
+		if ev == nil || ev.GetQuery() == "" {
+			return m, nil
 		}
+		_ = clipboard.Copy(context.Background(), query.Bind(ev.GetQuery(), ev.GetArgs()))
 		return m, nil
 	case " ":
 		if txID := m.cursorTxID(); txID != "" {
