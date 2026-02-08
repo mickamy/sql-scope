@@ -562,7 +562,7 @@ func (m Model) updateInspect(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			_ = m.conn.Close()
 		}
 		return m, tea.Quit
-	case "q", "esc":
+	case "q":
 		m.inspect = false
 		return m, nil
 	case "j", "down":
@@ -628,7 +628,7 @@ func (m Model) renderInspector() string {
 	// Replace bottom border with help
 	if n := len(boxLines); n > 0 {
 		borderFg := lipgloss.NewStyle().Foreground(borderColor)
-		help := " esc: back  j/k: scroll "
+		help := " q: back  j/k: scroll "
 		dashes := max(innerWidth-len([]rune(help)), 0)
 		boxLines[n-1] = borderFg.Render("╰"+strings.Repeat("─", dashes)) +
 			lipgloss.NewStyle().Faint(true).Render(help) +
