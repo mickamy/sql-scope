@@ -1,0 +1,257 @@
+package tui
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/charmbracelet/lipgloss"
+
+	"github.com/mickamy/sql-scope/scope/event"
+)
+
+// Column widths.
+const (
+	colMarker   = 4 // "▶ " or "▾ " (2) + indent/space (2)
+	colOp       = 9
+	colDuration = 10
+	colTime     = 12
+)
+
+// txColors is a palette for coloring transaction rows.
+var txColors = []lipgloss.Color{"6", "3", "5", "2", "4", "1"}
+
+func (m Model) renderList(maxRows int) string {
+	innerWidth := max(m.width-4, 20)
+	colQuery := max(innerWidth-colMarker-colOp-colDuration-colTime-3, 10)
+
+	title := fmt.Sprintf(" sql-scope (%d queries) ", len(m.events))
+
+	border := lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		Width(innerWidth)
+
+	dataRows := max(maxRows-1, 1) // -1 for header row
+
+	start := 0
+	if len(m.displayRows) > dataRows {
+		start = max(m.cursor-dataRows/2, 0)
+		if start+dataRows > len(m.displayRows) {
+			start = len(m.displayRows) - dataRows
+		}
+	}
+	end := min(start+dataRows, len(m.displayRows))
+
+	header := fmt.Sprintf("    %-*s %-*s %*s %*s",
+		colOp, "Op",
+		colQuery, "Query",
+		colDuration, "Duration",
+		colTime, "Time",
+	)
+
+	var rows []string
+	rows = append(rows, lipgloss.NewStyle().Bold(true).Render(header))
+	for i := start; i < end; i++ {
+		dr := m.displayRows[i]
+		isCursor := i == m.cursor
+
+		switch dr.kind {
+		case rowTxSummary:
+			rows = append(rows, m.renderTxSummaryRow(dr, isCursor, colQuery))
+		case rowEvent:
+			rows = append(rows, m.renderEventRow(dr, i, isCursor, colQuery))
+		}
+	}
+
+	borderColor := lipgloss.Color("240")
+	border = border.BorderForeground(borderColor)
+	content := strings.Join(rows, "\n")
+
+	box := border.Render(content)
+	lines := strings.Split(box, "\n")
+	if len(lines) > 0 {
+		borderFg := lipgloss.NewStyle().Foreground(borderColor)
+		titleStyle := lipgloss.NewStyle().Bold(true)
+		dashes := max(innerWidth-len([]rune(title)), 0)
+		lines[0] = borderFg.Render("╭") +
+			titleStyle.Render(title) +
+			borderFg.Render(strings.Repeat("─", dashes)+"╮")
+		box = strings.Join(lines, "\n")
+	}
+
+	return box
+}
+
+func (m Model) renderTxSummaryRow(dr displayRow, isCursor bool, colQuery int) string {
+	marker := "  "
+	if isCursor {
+		marker = "▶ "
+	}
+
+	chevron := "▾ "
+	if m.collapsed[dr.txID] {
+		chevron = "▸ "
+	}
+
+	nq := m.txQueryCount(dr.events)
+	label := fmt.Sprintf("%d queries", nq)
+	if nq == 1 {
+		label = "1 query"
+	}
+
+	dur := formatDurationValue(m.txWallDuration(dr.events))
+	t := formatTime(m.events[dr.events[0]].GetStartTime())
+
+	styled := lipgloss.NewStyle().Foreground(m.txColorMap[dr.txID])
+
+	return fmt.Sprintf("%s%s%s %-*s %*s %*s",
+		marker,
+		styled.Render(chevron),
+		padRight(styled.Render("Tx"), colOp),
+		colQuery, label,
+		colDuration, dur,
+		colTime, t,
+	)
+}
+
+func (m Model) renderEventRow(dr displayRow, drIdx int, isCursor bool, colQuery int) string {
+	ev := m.events[dr.eventIdx]
+	marker := "  "
+	if isCursor {
+		marker = "▶ "
+	}
+
+	op := opString(ev.GetOp())
+	dur := formatDuration(ev.GetDuration())
+	t := formatTime(ev.GetStartTime())
+
+	indent := "  " // non-tx: align with chevron space
+	cq := colQuery
+	if m.isTxChild(drIdx) {
+		indent = "    " // tx child: extra indent
+		cq = max(colQuery-2, 1)
+	}
+
+	q := truncate(ev.GetQuery(), cq)
+	if q == "" {
+		q = "-"
+	}
+
+	if m.isTxChild(drIdx) {
+		styled := lipgloss.NewStyle().Foreground(m.txColorMap[ev.GetTxId()])
+		return fmt.Sprintf("%s%s%s %-*s %*s %*s",
+			marker,
+			indent,
+			padRight(styled.Render(op), colOp),
+			cq, q,
+			colDuration, dur,
+			colTime, t,
+		)
+	}
+
+	return fmt.Sprintf("%s%s%-*s %-*s %*s %*s",
+		marker,
+		indent,
+		colOp, op,
+		cq, q,
+		colDuration, dur,
+		colTime, t,
+	)
+}
+
+func (m Model) renderPreview() string {
+	innerWidth := max(m.width-4, 20)
+
+	if m.cursor < 0 || m.cursor >= len(m.displayRows) {
+		return ""
+	}
+
+	dr := m.displayRows[m.cursor]
+
+	switch dr.kind {
+	case rowTxSummary:
+		return m.renderTxPreview(dr, innerWidth)
+	case rowEvent:
+		return m.renderEventPreview(dr, innerWidth)
+	}
+
+	return ""
+}
+
+func (m Model) renderTxPreview(dr displayRow, innerWidth int) string {
+	nq := m.txQueryCount(dr.events)
+	dur := m.txWallDuration(dr.events)
+
+	var lines []string
+	lines = append(lines, "Type:     Transaction")
+
+	label := fmt.Sprintf("%d queries", nq)
+	if nq == 1 {
+		label = "1 query"
+	}
+	lines = append(lines, "Queries:  "+label)
+	lines = append(lines, "Duration: "+formatDurationValue(dur))
+	lines = append(lines, "Tx:       "+dr.txID)
+
+	maxQueryLen := max(innerWidth-14, 20) // 14 = len("  Query   ") + padding
+	for _, idx := range dr.events {
+		ev := m.events[idx]
+		op := event.Op(ev.GetOp())
+		switch op {
+		case event.OpBegin, event.OpCommit, event.OpRollback:
+		case event.OpQuery, event.OpExec, event.OpPrepare:
+			q := truncate(ev.GetQuery(), maxQueryLen)
+			lines = append(lines, fmt.Sprintf("  %-8s %s", op.String(), q))
+		}
+	}
+
+	content := strings.Join(lines, "\n")
+
+	border := lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		Width(innerWidth).
+		BorderForeground(lipgloss.Color("240"))
+
+	return border.Render(content)
+}
+
+func (m Model) renderEventPreview(dr displayRow, innerWidth int) string {
+	ev := m.events[dr.eventIdx]
+
+	var lines []string
+	lines = append(lines, "Op:       "+opString(ev.GetOp()))
+
+	if q := ev.GetQuery(); q != "" {
+		maxQueryLen := max(innerWidth-10, 20) // 10 = len("Query:    ")
+		lines = append(lines, "Query:    "+truncate(q, maxQueryLen))
+	}
+
+	if len(ev.GetArgs()) > 0 {
+		lines = append(lines, fmt.Sprintf("Args:     [%s]", strings.Join(ev.GetArgs(), ", ")))
+	}
+
+	lines = append(lines, "Duration: "+formatDuration(ev.GetDuration()))
+
+	if ev.GetError() != "" {
+		lines = append(lines, "Error:    "+ev.GetError())
+	}
+
+	if callers := ev.GetCallers(); len(callers) > 0 {
+		lines = append(lines, "Callers:")
+		for _, c := range callers {
+			lines = append(lines, fmt.Sprintf("  %s:%d  %s", shortFile(c.GetFile()), c.GetLine(), shortFunc(c.GetFunction())))
+		}
+	}
+
+	if ev.GetTxId() != "" {
+		lines = append(lines, "Tx:       "+ev.GetTxId())
+	}
+
+	content := strings.Join(lines, "\n")
+
+	border := lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		Width(innerWidth).
+		BorderForeground(lipgloss.Color("240"))
+
+	return border.Render(content)
+}
