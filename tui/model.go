@@ -3,14 +3,12 @@ package tui
 import (
 	"context"
 	"fmt"
-	"hash/fnv"
 	"regexp"
 	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
-	"github.com/mickamy/sql-scope/scope/clamp"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/protobuf/types/known/durationpb"
@@ -203,7 +201,9 @@ func (m Model) View() string {
 	}, "\n")
 }
 
-func rebuildDisplayRows(events []*scopev1.QueryEvent, collapsed map[string]bool) ([]displayRow, map[string]lipgloss.Color) {
+func rebuildDisplayRows(
+	events []*scopev1.QueryEvent, collapsed map[string]bool,
+) ([]displayRow, map[string]lipgloss.Color) {
 	var rows []displayRow
 	seenTx := make(map[string]bool)
 	colorMap := make(map[string]lipgloss.Color)
@@ -262,13 +262,6 @@ const (
 
 // txColors is a palette for coloring transaction rows.
 var txColors = []lipgloss.Color{"6", "3", "5", "2", "4", "1"}
-
-// txColor returns a deterministic color for the given transaction ID.
-func txColor(txID string) lipgloss.Color {
-	h := fnv.New32a()
-	_, _ = h.Write([]byte(txID))
-	return txColors[h.Sum32()%clamp.Uint32(len(txColors))]
-}
 
 // txQueryCount returns the number of non-lifecycle (Begin/Commit/Rollback) events in a tx.
 func (m Model) txQueryCount(indices []int) int {
