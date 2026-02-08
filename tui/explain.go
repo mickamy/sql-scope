@@ -110,7 +110,17 @@ func (m Model) renderExplain() string {
 func runExplain(dsn string, client *explain.Client, query string, args []string) tea.Cmd {
 	return func() tea.Msg {
 		if client == nil {
-			db, err := sql.Open("pgx", dsn)
+			driver, err := explain.DetectDriver(dsn)
+			if err != nil {
+				return explainResultMsg{err: fmt.Errorf("detect driver: %w", err)}
+			}
+
+			openDSN := dsn
+			if driver == "mysql" {
+				openDSN = strings.TrimPrefix(dsn, "mysql://")
+			}
+
+			db, err := sql.Open(driver, openDSN)
 			if err != nil {
 				return explainResultMsg{err: fmt.Errorf("open db: %w", err)}
 			}
