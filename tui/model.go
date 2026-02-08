@@ -12,7 +12,9 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 
+	"github.com/mickamy/sql-scope/clipboard"
 	"github.com/mickamy/sql-scope/explain"
+	"github.com/mickamy/sql-scope/query"
 	"github.com/mickamy/sql-scope/scope/event"
 	scopev1 "github.com/mickamy/sql-scope/scope/gen/scope/v1"
 )
@@ -65,6 +67,8 @@ type Model struct {
 	explainMode    explain.Mode
 	explainQuery   string
 	explainArgs    []string
+
+	statusMsg string
 }
 
 // eventMsg carries a received QueryEvent from the gRPC stream.
@@ -179,6 +183,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, runExplain(m.dsn, m.explainClient, msg.mode, msg.query, msg.args)
 
 	case tea.KeyMsg:
+		m.statusMsg = ""
 		switch m.view {
 		case viewInspect:
 			return m.updateInspect(msg)
@@ -220,16 +225,21 @@ func (m Model) View() string {
 
 	listHeight := max(m.height-12, 3)
 
-	help := "  q: quit  j/k: navigate  space: toggle tx  enter: inspect"
+	help := "  q: quit  j/k: navigate  space: toggle tx  enter: inspect  c: copy"
 	if m.dsn != "" {
 		help += "  x/X: explain/analyze  e/E: edit+explain"
 	}
 
-	return strings.Join([]string{
+	parts := []string{
 		m.renderList(listHeight),
 		m.renderPreview(),
-		help,
-	}, "\n")
+	}
+	if m.statusMsg != "" {
+		parts = append(parts, m.statusMsg)
+	}
+	parts = append(parts, help)
+
+	return strings.Join(parts, "\n")
 }
 
 func rebuildDisplayRows(
@@ -379,6 +389,17 @@ func (m Model) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			mode = explain.Analyze
 		}
 		return m.startEditExplain(mode)
+	case "c":
+		ev := m.cursorEvent()
+		if ev == nil || ev.GetQuery() == "" {
+			return m, nil
+		}
+		if err := clipboard.Copy(context.Background(), query.Bind(ev.GetQuery(), ev.GetArgs())); err != nil {
+			m.statusMsg = "Copy failed: " + err.Error()
+		} else {
+			m.statusMsg = "Copied to clipboard"
+		}
+		return m, nil
 	case " ":
 		if txID := m.cursorTxID(); txID != "" {
 			m.collapsed[txID] = !m.collapsed[txID]
