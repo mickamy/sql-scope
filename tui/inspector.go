@@ -23,7 +23,10 @@ func (m Model) updateInspect(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case "j", "down":
-		m.inspectScroll++
+		maxScroll := max(len(m.inspectLines())-m.inspectVisibleRows(), 0)
+		if m.inspectScroll < maxScroll {
+			m.inspectScroll++
+		}
 		return m, nil
 	case "k", "up":
 		if m.inspectScroll > 0 {
@@ -34,23 +37,32 @@ func (m Model) updateInspect(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m Model) renderInspector() string {
-	innerWidth := max(m.width-4, 20)
-	// -4 for top/bottom border and help line padding
-	visibleRows := max(m.height-4, 3)
-
+func (m Model) inspectLines() []string {
 	if m.cursor < 0 || m.cursor >= len(m.displayRows) {
-		return ""
+		return nil
 	}
-
 	dr := m.displayRows[m.cursor]
-
-	var lines []string
+	innerWidth := max(m.width-4, 20)
 	switch dr.kind {
 	case rowTxSummary:
-		lines = m.inspectorTxLines(dr, innerWidth)
+		return m.inspectorTxLines(dr, innerWidth)
 	case rowEvent:
-		lines = m.inspectorEventLines(dr)
+		return m.inspectorEventLines(dr)
+	}
+	return nil
+}
+
+func (m Model) inspectVisibleRows() int {
+	return max(m.height-4, 3) // -4 for top/bottom border and help line padding
+}
+
+func (m Model) renderInspector() string {
+	innerWidth := max(m.width-4, 20)
+	visibleRows := m.inspectVisibleRows()
+
+	lines := m.inspectLines()
+	if lines == nil {
+		return ""
 	}
 
 	// clamp scroll
