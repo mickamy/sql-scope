@@ -60,7 +60,7 @@ func (m Model) inspectLines() []string {
 }
 
 func (m Model) inspectVisibleRows() int {
-	return max(m.height-4, 3) // -4 for top/bottom border and help line padding
+	return max(m.height-2, 3) // -2 for top/bottom border
 }
 
 func (m Model) renderInspector() string {
