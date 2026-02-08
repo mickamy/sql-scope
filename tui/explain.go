@@ -8,8 +8,10 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/mickamy/sql-scope/explain"
+	"github.com/mickamy/sql-scope/highlight"
 )
 
 func (m Model) updateExplain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -40,6 +42,14 @@ func (m Model) updateExplain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.explainScroll > 0 {
 			m.explainScroll--
 		}
+		return m, nil
+	case "h", "left":
+		if m.explainHScroll > 0 {
+			m.explainHScroll--
+		}
+		return m, nil
+	case "l", "right":
+		m.explainHScroll++
 		return m, nil
 	}
 	return m, nil
@@ -75,6 +85,11 @@ func (m Model) renderExplain() string {
 
 	end := min(m.explainScroll+visibleRows, len(lines))
 	visible := lines[m.explainScroll:end]
+
+	// Highlight full lines first, then ANSI-aware slice for horizontal scroll.
+	for i, line := range visible {
+		visible[i] = ansi.Cut(highlight.Plan(line), m.explainHScroll, m.explainHScroll+innerWidth)
+	}
 	content := strings.Join(visible, "\n")
 
 	borderColor := lipgloss.Color("240")
@@ -97,7 +112,7 @@ func (m Model) renderExplain() string {
 
 	if n := len(boxLines); n > 0 {
 		borderFg := lipgloss.NewStyle().Foreground(borderColor)
-		help := " q: back  j/k: scroll "
+		help := " q: back  j/k/h/l: scroll "
 		dashes := max(innerWidth-len([]rune(help)), 0)
 		boxLines[n-1] = borderFg.Render("╰") +
 			lipgloss.NewStyle().Faint(true).Render(help) +

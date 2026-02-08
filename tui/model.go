@@ -57,11 +57,12 @@ type Model struct {
 	displayRows   []displayRow
 	txColorMap    map[string]lipgloss.Color // tx ID → color (assigned by appearance order)
 
-	explainClient *explain.Client
-	explainResult *explain.Result
-	explainErr    error
-	explainScroll int
-	explainMode   explain.Mode
+	explainClient  *explain.Client
+	explainResult  *explain.Result
+	explainErr     error
+	explainScroll  int
+	explainHScroll int
+	explainMode    explain.Mode
 }
 
 // eventMsg carries a received QueryEvent from the gRPC stream.
@@ -388,6 +389,7 @@ func (m Model) startExplain(mode explain.Mode) (tea.Model, tea.Cmd) {
 		m.explainResult = nil
 		m.explainErr = errors.New("DATABASE_URL is not set")
 		m.explainScroll = 0
+		m.explainHScroll = 0
 		m.explainMode = mode
 		return m, nil
 	}
@@ -396,6 +398,7 @@ func (m Model) startExplain(mode explain.Mode) (tea.Model, tea.Cmd) {
 	m.explainResult = nil
 	m.explainErr = nil
 	m.explainScroll = 0
+	m.explainHScroll = 0
 	m.explainMode = mode
 	return m, runExplain(m.dsn, m.explainClient, mode, ev.GetQuery(), ev.GetArgs())
 }
