@@ -35,6 +35,11 @@ func (s *Server) Serve(lis net.Listener) error {
 	return nil
 }
 
+// Stop immediately stops the server, closing all active connections.
+func (s *Server) Stop() {
+	s.grpcServer.Stop()
+}
+
 // GracefulStop gracefully stops the server.
 func (s *Server) GracefulStop() {
 	s.grpcServer.GracefulStop()

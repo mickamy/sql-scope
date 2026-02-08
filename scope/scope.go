@@ -89,5 +89,5 @@ func (s *Scope) Err() <-chan error {
 
 // Close stops the internal gRPC server.
 func (s *Scope) Close() {
-	s.server.GracefulStop()
+	s.server.Stop()
 }
