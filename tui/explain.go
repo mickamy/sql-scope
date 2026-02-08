@@ -1,0 +1,127 @@
+package tui
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"strings"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+
+	"github.com/mickamy/sql-scope/explain"
+)
+
+func (m Model) updateExplain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "ctrl+c":
+		if m.explainClient != nil {
+			_ = m.explainClient.Close()
+		}
+		if m.conn != nil {
+			_ = m.conn.Close()
+		}
+		return m, tea.Quit
+	case "q":
+		m.view = viewList
+		m.displayRows, m.txColorMap = rebuildDisplayRows(m.events, m.collapsed)
+		if m.follow {
+			m.cursor = max(len(m.displayRows)-1, 0)
+		}
+		return m, nil
+	case "j", "down":
+		lines := m.explainLines()
+		maxScroll := max(len(lines)-m.explainVisibleRows(), 0)
+		if m.explainScroll < maxScroll {
+			m.explainScroll++
+		}
+		return m, nil
+	case "k", "up":
+		if m.explainScroll > 0 {
+			m.explainScroll--
+		}
+		return m, nil
+	}
+	return m, nil
+}
+
+func (m Model) explainLines() []string {
+	if m.explainErr != nil {
+		return []string{"Error: " + m.explainErr.Error()}
+	}
+	if m.explainResult == nil {
+		return []string{"Running EXPLAIN ANALYZE..."}
+	}
+	lines := strings.Split(m.explainResult.Plan, "\n")
+	lines = append(lines, "")
+	lines = append(lines, "Query time: "+formatDurationValue(m.explainResult.Duration))
+	return lines
+}
+
+func (m Model) explainVisibleRows() int {
+	return max(m.height-2, 3) // -2 for top/bottom border
+}
+
+func (m Model) renderExplain() string {
+	innerWidth := max(m.width-4, 20)
+	visibleRows := m.explainVisibleRows()
+
+	lines := m.explainLines()
+
+	maxScroll := max(len(lines)-visibleRows, 0)
+	if m.explainScroll > maxScroll {
+		m.explainScroll = maxScroll
+	}
+
+	end := min(m.explainScroll+visibleRows, len(lines))
+	visible := lines[m.explainScroll:end]
+	content := strings.Join(visible, "\n")
+
+	borderColor := lipgloss.Color("240")
+	box := lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		Width(innerWidth).
+		BorderForeground(borderColor).
+		Render(content)
+
+	boxLines := strings.Split(box, "\n")
+	if len(boxLines) > 0 {
+		borderFg := lipgloss.NewStyle().Foreground(borderColor)
+		titleStyle := lipgloss.NewStyle().Bold(true)
+		title := " EXPLAIN ANALYZE "
+		dashes := max(innerWidth-len([]rune(title)), 0)
+		boxLines[0] = borderFg.Render("╭") +
+			titleStyle.Render(title) +
+			borderFg.Render(strings.Repeat("─", dashes)+"╮")
+	}
+
+	if n := len(boxLines); n > 0 {
+		borderFg := lipgloss.NewStyle().Foreground(borderColor)
+		help := " q: back  j/k: scroll "
+		dashes := max(innerWidth-len([]rune(help)), 0)
+		boxLines[n-1] = borderFg.Render("╰") +
+			lipgloss.NewStyle().Faint(true).Render(help) +
+			borderFg.Render(strings.Repeat("─", dashes)+"╯")
+	}
+
+	return strings.Join(boxLines, "\n")
+}
+
+func runExplain(dsn string, client *explain.Client, query string, args []string) tea.Cmd {
+	return func() tea.Msg {
+		if client == nil {
+			db, err := sql.Open("pgx", dsn)
+			if err != nil {
+				return explainResultMsg{err: fmt.Errorf("open db: %w", err)}
+			}
+			client = explain.NewClient(db)
+		}
+
+		result, err := client.Run(context.Background(), query, args)
+		return explainResultMsg{
+			client: client,
+			result: result,
+			err:    err,
+		}
+	}
+}

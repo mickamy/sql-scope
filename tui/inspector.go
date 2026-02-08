@@ -13,17 +13,22 @@ import (
 func (m Model) updateInspect(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "ctrl+c":
+		if m.explainClient != nil {
+			_ = m.explainClient.Close()
+		}
 		if m.conn != nil {
 			_ = m.conn.Close()
 		}
 		return m, tea.Quit
 	case "q":
-		m.inspect = false
+		m.view = viewList
 		m.displayRows, m.txColorMap = rebuildDisplayRows(m.events, m.collapsed)
 		if m.follow {
 			m.cursor = max(len(m.displayRows)-1, 0)
 		}
 		return m, nil
+	case "x":
+		return m.startExplain()
 	case "j", "down":
 		maxScroll := max(len(m.inspectLines())-m.inspectVisibleRows(), 0)
 		if m.inspectScroll < maxScroll {
@@ -99,11 +104,15 @@ func (m Model) renderInspector() string {
 	// Replace bottom border with help
 	if n := len(boxLines); n > 0 {
 		borderFg := lipgloss.NewStyle().Foreground(borderColor)
-		help := " q: back  j/k: scroll "
+		help := " q: back  j/k: scroll"
+		if m.dsn != "" {
+			help += "  x: explain"
+		}
+		help += " "
 		dashes := max(innerWidth-len([]rune(help)), 0)
-		boxLines[n-1] = borderFg.Render("╰"+strings.Repeat("─", dashes)) +
+		boxLines[n-1] = borderFg.Render("╰") +
 			lipgloss.NewStyle().Faint(true).Render(help) +
-			borderFg.Render("╯")
+			borderFg.Render(strings.Repeat("─", dashes)+"╯")
 	}
 
 	return strings.Join(boxLines, "\n")

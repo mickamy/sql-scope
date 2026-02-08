@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/mickamy/sql-scope/tui"
 )
@@ -66,11 +67,8 @@ func monitor(addr string, args []string) {
 	}
 
 	dsn := os.Getenv(dsnEnv)
-	if dsn == "" {
-		fmt.Fprintf(os.Stderr, "warning: %s is not set\n", dsnEnv)
-	}
 
-	m := tui.New(addr)
+	m := tui.New(addr, dsn)
 	p := tea.NewProgram(m, tea.WithAltScreen())
 	if _, err := p.Run(); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)

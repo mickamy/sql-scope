@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -11,8 +12,17 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 
+	"github.com/mickamy/sql-scope/explain"
 	"github.com/mickamy/sql-scope/scope/event"
 	scopev1 "github.com/mickamy/sql-scope/scope/gen/scope/v1"
+)
+
+type viewMode int
+
+const (
+	viewList viewMode = iota
+	viewInspect
+	viewExplain
 )
 
 type rowKind int
@@ -32,6 +42,7 @@ type displayRow struct {
 // Model is the Bubble Tea model for the sql-scope TUI.
 type Model struct {
 	target        string
+	dsn           string
 	events        []*scopev1.QueryEvent
 	cursor        int // index into displayRows
 	follow        bool
@@ -40,11 +51,16 @@ type Model struct {
 	err           error
 	conn          *grpc.ClientConn
 	stream        scopev1.ScopeService_WatchClient
-	inspect       bool
+	view          viewMode
 	inspectScroll int
 	collapsed     map[string]bool // true = tx is collapsed
 	displayRows   []displayRow
 	txColorMap    map[string]lipgloss.Color // tx ID → color (assigned by appearance order)
+
+	explainClient *explain.Client
+	explainResult *explain.Result
+	explainErr    error
+	explainScroll int
 }
 
 // eventMsg carries a received QueryEvent from the gRPC stream.
@@ -53,6 +69,12 @@ type eventMsg struct{ Event *scopev1.QueryEvent }
 // errMsg carries an error from the gRPC connection or stream.
 type errMsg struct{ Err error }
 
+type explainResultMsg struct {
+	client *explain.Client
+	result *explain.Result
+	err    error
+}
+
 // connectedMsg is sent after successfully establishing the gRPC Watch stream.
 type connectedMsg struct {
 	conn   *grpc.ClientConn
@@ -60,9 +82,10 @@ type connectedMsg struct {
 }
 
 // New creates a new Model targeting the given scope server address.
-func New(target string) Model {
+func New(target, dsn string) Model {
 	return Model{
 		target:    target,
+		dsn:       dsn,
 		follow:    true,
 		collapsed: make(map[string]bool),
 	}
@@ -109,7 +132,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case eventMsg:
 		m.events = append(m.events, msg.Event)
-		if m.inspect {
+		if m.view != viewList {
 			return m, recvEvent(m.stream)
 		}
 		m.displayRows, m.txColorMap = rebuildDisplayRows(m.events, m.collapsed)
@@ -122,22 +145,37 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.err = msg.Err
 		return m, nil
 
+	case explainResultMsg:
+		m.explainClient = msg.client
+		m.explainResult = msg.result
+		m.explainErr = msg.err
+		return m, nil
+
 	case tea.KeyMsg:
-		if m.inspect {
+		switch m.view {
+		case viewInspect:
 			return m.updateInspect(msg)
+		case viewExplain:
+			return m.updateExplain(msg)
+		case viewList:
 		}
 		switch msg.String() {
 		case "q", "ctrl+c":
+			if m.explainClient != nil {
+				_ = m.explainClient.Close()
+			}
 			if m.conn != nil {
 				_ = m.conn.Close()
 			}
 			return m, tea.Quit
 		case "enter":
 			if len(m.displayRows) > 0 {
-				m.inspect = true
+				m.view = viewInspect
 				m.inspectScroll = 0
 			}
 			return m, nil
+		case "x":
+			return m.startExplain()
 		case " ":
 			if txID := m.cursorTxID(); txID != "" {
 				m.collapsed[txID] = !m.collapsed[txID]
@@ -188,16 +226,25 @@ func (m Model) View() string {
 		return "Waiting for queries..."
 	}
 
-	if m.inspect {
+	switch m.view {
+	case viewInspect:
 		return m.renderInspector()
+	case viewExplain:
+		return m.renderExplain()
+	case viewList:
 	}
 
 	listHeight := max(m.height-12, 3)
 
+	help := "  q: quit  j/k: navigate  space: toggle tx  enter: inspect"
+	if m.dsn != "" {
+		help += "  x: explain"
+	}
+
 	return strings.Join([]string{
 		m.renderList(listHeight),
 		m.renderPreview(),
-		"  q: quit  j/k: navigate  space: toggle tx  enter: inspect",
+		help,
 	}, "\n")
 }
 
@@ -306,4 +353,37 @@ func (m Model) isTxChild(drIdx int) bool {
 	}
 	ev := m.events[dr.eventIdx]
 	return ev.GetTxId() != ""
+}
+
+// cursorEvent returns the QueryEvent at the cursor, or nil for tx summary rows.
+func (m Model) cursorEvent() *scopev1.QueryEvent {
+	if m.cursor < 0 || m.cursor >= len(m.displayRows) {
+		return nil
+	}
+	dr := m.displayRows[m.cursor]
+	if dr.kind != rowEvent {
+		return nil
+	}
+	return m.events[dr.eventIdx]
+}
+
+func (m Model) startExplain() (tea.Model, tea.Cmd) {
+	ev := m.cursorEvent()
+	if ev == nil || ev.GetQuery() == "" {
+		return m, nil
+	}
+
+	if m.dsn == "" {
+		m.view = viewExplain
+		m.explainResult = nil
+		m.explainErr = errors.New("DATABASE_URL is not set")
+		m.explainScroll = 0
+		return m, nil
+	}
+
+	m.view = viewExplain
+	m.explainResult = nil
+	m.explainErr = nil
+	m.explainScroll = 0
+	return m, runExplain(m.dsn, m.explainClient, ev.GetQuery(), ev.GetArgs())
 }
