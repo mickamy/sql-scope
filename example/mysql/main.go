@@ -62,6 +62,7 @@ func run() error {
 	for i := 1; ; i++ {
 		doQueries(ctx, db, i)
 		doTransaction(ctx, db, i)
+		doRollback(ctx, db, i)
 		doConcurrentTransactions(ctx, db, i)
 		doLongQuery(ctx, db, i)
 
@@ -136,6 +137,28 @@ func doTransaction(ctx context.Context, db *sql.DB, i int) {
 	}
 
 	fmt.Printf("[%d] tx committed %s (total: %d)\n", i, name, count)
+}
+
+func doRollback(ctx context.Context, db *sql.DB, i int) {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		log.Printf("rollback begin: %v", err)
+		return
+	}
+
+	name := fmt.Sprintf("rollback-user-%d", i)
+	if _, err := tx.ExecContext(ctx, "INSERT INTO users (name) VALUES (?)", name); err != nil {
+		log.Printf("rollback insert: %v", err)
+		_ = tx.Rollback()
+		return
+	}
+
+	if err := tx.Rollback(); err != nil {
+		log.Printf("rollback: %v", err)
+		return
+	}
+
+	fmt.Printf("[%d] rolled back %s\n", i, name)
 }
 
 func doConcurrentTransactions(ctx context.Context, db *sql.DB, i int) {
