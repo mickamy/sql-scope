@@ -49,7 +49,12 @@ func (m Model) updateExplain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case "l", "right":
-		m.explainHScroll++
+		innerWidth := max(m.width-4, 20)
+		maxW := m.explainMaxLineWidth()
+		maxHScroll := max(maxW-innerWidth, 0)
+		if m.explainHScroll < maxHScroll {
+			m.explainHScroll++
+		}
 		return m, nil
 	case "e", "E":
 		if m.dsn == "" || m.explainQuery == "" {
@@ -75,6 +80,16 @@ func (m Model) explainLines() []string {
 	lines = append(lines, "")
 	lines = append(lines, "Query time: "+formatDurationValue(m.explainResult.Duration))
 	return lines
+}
+
+func (m Model) explainMaxLineWidth() int {
+	maxW := 0
+	for _, line := range m.explainLines() {
+		if w := len([]rune(line)); w > maxW {
+			maxW = w
+		}
+	}
+	return maxW
 }
 
 func (m Model) explainVisibleRows() int {
