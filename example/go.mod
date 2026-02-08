@@ -3,8 +3,8 @@ module github.com/mickamy/sql-scope/example
 go 1.24.0
 
 require (
-	github.com/go-sql-driver/mysql v1.9.2
-	github.com/jackc/pgx/v5 v5.7.5
+	github.com/go-sql-driver/mysql v1.9.3
+	github.com/jackc/pgx/v5 v5.8.0
 	github.com/mickamy/sql-scope/scope v0.0.0
 )
 
