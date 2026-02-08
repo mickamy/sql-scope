@@ -61,6 +61,7 @@ func run() error {
 	for i := 1; ; i++ {
 		doQueries(ctx, db, i)
 		doTransaction(ctx, db, i)
+		doLongQuery(ctx, db, i)
 
 		select {
 		case <-ctx.Done():
@@ -133,4 +134,36 @@ func doTransaction(ctx context.Context, db *sql.DB, i int) {
 	}
 
 	fmt.Printf("[%d] tx committed %s (total: %d)\n", i, name, count)
+}
+
+func doLongQuery(ctx context.Context, db *sql.DB, i int) {
+	var dummy int
+	_ = db.QueryRowContext(ctx, `
+		SELECT
+			u1.id,
+			u1.name,
+			u1.created_at,
+			u2.id AS other_id,
+			u2.name AS other_name,
+			u2.created_at AS other_created_at,
+			COUNT(*) OVER () AS total_count,
+			ROW_NUMBER() OVER (ORDER BY u1.created_at DESC) AS row_num,
+			CASE
+				WHEN u1.created_at > NOW() - INTERVAL '1 hour' THEN 'recent'
+				WHEN u1.created_at > NOW() - INTERVAL '1 day' THEN 'today'
+				WHEN u1.created_at > NOW() - INTERVAL '7 days' THEN 'this_week'
+				ELSE 'older'
+			END AS freshness,
+			LENGTH(u1.name) AS name_length,
+			UPPER(u1.name) AS upper_name,
+			LOWER(u2.name) AS lower_other_name,
+			COALESCE(u2.name, 'unknown') AS safe_other_name
+		FROM users u1
+		CROSS JOIN users u2
+		WHERE u1.id != u2.id
+			AND u1.name LIKE $1
+			AND u2.created_at > NOW() - INTERVAL '1 day'
+		ORDER BY u1.created_at DESC, u2.name ASC
+		LIMIT 1
+	`, fmt.Sprintf("%%user-%d%%", i)).Scan(&dummy)
 }
