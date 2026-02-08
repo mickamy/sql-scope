@@ -257,7 +257,7 @@ const (
 	colMarker   = 4 // "▶ " or "▾ " (2) + indent/space (2)
 	colOp       = 9
 	colDuration = 10
-	colTime     = 5
+	colTime     = 12
 )
 
 // txColors is a palette for coloring transaction rows.
@@ -790,7 +790,7 @@ func formatTime(t *timestamppb.Timestamp) string {
 	if t == nil {
 		return "-"
 	}
-	return t.AsTime().In(time.Local).Format("15:04") //nolint:gosmopolitan // TUI displays local time
+	return t.AsTime().In(time.Local).Format("15:04:05.000") //nolint:gosmopolitan // TUI displays local time
 }
 
 func friendlyError(err error, width int) string {
