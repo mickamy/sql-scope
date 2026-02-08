@@ -138,7 +138,7 @@ func (m Model) View() string {
 	}
 
 	if m.err != nil {
-		return friendlyError(m.err)
+		return friendlyError(m.err, m.width)
 	}
 
 	if len(m.events) == 0 {
@@ -340,15 +340,20 @@ func formatTime(t *timestamppb.Timestamp) string {
 	return t.AsTime().In(time.Local).Format("15:04") //nolint:gosmopolitan // TUI displays local time
 }
 
-func friendlyError(err error) string {
+func friendlyError(err error, width int) string {
 	msg := err.Error()
+
+	var text string
 	switch {
-	case strings.Contains(msg, "connection refused"):
-		return "Could not connect to scope server.\n" +
+	case strings.Contains(msg, "connection refused"),
+		strings.Contains(msg, "Unavailable"):
+		text = "Could not connect to scope server.\n" +
 			"Is the application running with sql-scope enabled?\n\n" +
 			"Error: " + msg
-	case strings.Contains(msg, "unavailable"):
-		return "Scope server is unavailable.\n\nError: " + msg
 	}
-	return "Error: " + msg
+	if text == "" {
+		text = "Error: " + msg
+	}
+
+	return lipgloss.NewStyle().Width(width).Render(text)
 }
