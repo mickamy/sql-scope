@@ -109,6 +109,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case eventMsg:
 		m.events = append(m.events, msg.Event)
+		if m.inspect {
+			return m, recvEvent(m.stream)
+		}
 		m.displayRows, m.txColorMap = rebuildDisplayRows(m.events, m.collapsed)
 		if m.follow {
 			m.cursor = max(len(m.displayRows)-1, 0)

@@ -17,6 +17,10 @@ func (m Model) updateInspect(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	case "q":
 		m.inspect = false
+		m.displayRows, m.txColorMap = rebuildDisplayRows(m.events, m.collapsed)
+		if m.follow {
+			m.cursor = max(len(m.displayRows)-1, 0)
+		}
 		return m, nil
 	case "j", "down":
 		m.inspectScroll++
