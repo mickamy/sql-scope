@@ -7,6 +7,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/mickamy/sql-scope/explain"
 	"github.com/mickamy/sql-scope/highlight"
 )
 
@@ -28,7 +29,9 @@ func (m Model) updateInspect(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case "x":
-		return m.startExplain()
+		return m.startExplain(explain.Explain)
+	case "X":
+		return m.startExplain(explain.Analyze)
 	case "j", "down":
 		maxScroll := max(len(m.inspectLines())-m.inspectVisibleRows(), 0)
 		if m.inspectScroll < maxScroll {
@@ -106,7 +109,7 @@ func (m Model) renderInspector() string {
 		borderFg := lipgloss.NewStyle().Foreground(borderColor)
 		help := " q: back  j/k: scroll"
 		if m.dsn != "" {
-			help += "  x: explain"
+			help += "  x/X: explain/analyze"
 		}
 		help += " "
 		dashes := max(innerWidth-len([]rune(help)), 0)

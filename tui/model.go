@@ -61,6 +61,7 @@ type Model struct {
 	explainResult *explain.Result
 	explainErr    error
 	explainScroll int
+	explainMode   explain.Mode
 }
 
 // eventMsg carries a received QueryEvent from the gRPC stream.
@@ -158,50 +159,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case viewExplain:
 			return m.updateExplain(msg)
 		case viewList:
-		}
-		switch msg.String() {
-		case "q", "ctrl+c":
-			if m.explainClient != nil {
-				_ = m.explainClient.Close()
-			}
-			if m.conn != nil {
-				_ = m.conn.Close()
-			}
-			return m, tea.Quit
-		case "enter":
-			if len(m.displayRows) > 0 {
-				m.view = viewInspect
-				m.inspectScroll = 0
-			}
-			return m, nil
-		case "x":
-			return m.startExplain()
-		case " ":
-			if txID := m.cursorTxID(); txID != "" {
-				m.collapsed[txID] = !m.collapsed[txID]
-				m.displayRows, m.txColorMap = rebuildDisplayRows(m.events, m.collapsed)
-				for i, r := range m.displayRows {
-					if r.kind == rowTxSummary && r.txID == txID {
-						m.cursor = i
-						break
-					}
-				}
-			}
-			return m, nil
-		case "j", "down":
-			if len(m.displayRows) > 0 && m.cursor < len(m.displayRows)-1 {
-				m.cursor++
-			}
-			if len(m.displayRows) > 0 && m.cursor == len(m.displayRows)-1 {
-				m.follow = true
-			}
-			return m, nil
-		case "k", "up":
-			if m.cursor > 0 {
-				m.cursor--
-				m.follow = false
-			}
-			return m, nil
+			return m.updateList(msg)
 		}
 
 	case tea.WindowSizeMsg:
@@ -238,7 +196,7 @@ func (m Model) View() string {
 
 	help := "  q: quit  j/k: navigate  space: toggle tx  enter: inspect"
 	if m.dsn != "" {
-		help += "  x: explain"
+		help += "  x/X: explain/analyze"
 	}
 
 	return strings.Join([]string{
@@ -367,7 +325,59 @@ func (m Model) cursorEvent() *scopev1.QueryEvent {
 	return m.events[dr.eventIdx]
 }
 
-func (m Model) startExplain() (tea.Model, tea.Cmd) {
+func (m Model) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "q", "ctrl+c":
+		if m.explainClient != nil {
+			_ = m.explainClient.Close()
+		}
+		if m.conn != nil {
+			_ = m.conn.Close()
+		}
+		return m, tea.Quit
+	case "enter":
+		if len(m.displayRows) > 0 {
+			m.view = viewInspect
+			m.inspectScroll = 0
+		}
+		return m, nil
+	case "x", "X":
+		mode := explain.Explain
+		if msg.String() == "X" {
+			mode = explain.Analyze
+		}
+		return m.startExplain(mode)
+	case " ":
+		if txID := m.cursorTxID(); txID != "" {
+			m.collapsed[txID] = !m.collapsed[txID]
+			m.displayRows, m.txColorMap = rebuildDisplayRows(m.events, m.collapsed)
+			for i, r := range m.displayRows {
+				if r.kind == rowTxSummary && r.txID == txID {
+					m.cursor = i
+					break
+				}
+			}
+		}
+		return m, nil
+	case "j", "down":
+		if len(m.displayRows) > 0 && m.cursor < len(m.displayRows)-1 {
+			m.cursor++
+		}
+		if len(m.displayRows) > 0 && m.cursor == len(m.displayRows)-1 {
+			m.follow = true
+		}
+		return m, nil
+	case "k", "up":
+		if m.cursor > 0 {
+			m.cursor--
+			m.follow = false
+		}
+		return m, nil
+	}
+	return m, nil
+}
+
+func (m Model) startExplain(mode explain.Mode) (tea.Model, tea.Cmd) {
 	ev := m.cursorEvent()
 	if ev == nil || ev.GetQuery() == "" {
 		return m, nil
@@ -378,6 +388,7 @@ func (m Model) startExplain() (tea.Model, tea.Cmd) {
 		m.explainResult = nil
 		m.explainErr = errors.New("DATABASE_URL is not set")
 		m.explainScroll = 0
+		m.explainMode = mode
 		return m, nil
 	}
 
@@ -385,5 +396,6 @@ func (m Model) startExplain() (tea.Model, tea.Cmd) {
 	m.explainResult = nil
 	m.explainErr = nil
 	m.explainScroll = 0
-	return m, runExplain(m.dsn, m.explainClient, ev.GetQuery(), ev.GetArgs())
+	m.explainMode = mode
+	return m, runExplain(m.dsn, m.explainClient, mode, ev.GetQuery(), ev.GetArgs())
 }

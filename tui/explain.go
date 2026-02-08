@@ -50,7 +50,7 @@ func (m Model) explainLines() []string {
 		return []string{"Error: " + m.explainErr.Error()}
 	}
 	if m.explainResult == nil {
-		return []string{"Running EXPLAIN ANALYZE..."}
+		return []string{"Running " + m.explainMode.String() + "..."}
 	}
 	lines := strings.Split(m.explainResult.Plan, "\n")
 	lines = append(lines, "")
@@ -88,7 +88,7 @@ func (m Model) renderExplain() string {
 	if len(boxLines) > 0 {
 		borderFg := lipgloss.NewStyle().Foreground(borderColor)
 		titleStyle := lipgloss.NewStyle().Bold(true)
-		title := " EXPLAIN ANALYZE "
+		title := " " + m.explainMode.String() + " "
 		dashes := max(innerWidth-len([]rune(title)), 0)
 		boxLines[0] = borderFg.Render("╭") +
 			titleStyle.Render(title) +
@@ -107,7 +107,7 @@ func (m Model) renderExplain() string {
 	return strings.Join(boxLines, "\n")
 }
 
-func runExplain(dsn string, client *explain.Client, query string, args []string) tea.Cmd {
+func runExplain(dsn string, client *explain.Client, mode explain.Mode, query string, args []string) tea.Cmd {
 	return func() tea.Msg {
 		if client == nil {
 			driver, err := explain.DetectDriver(dsn)
@@ -127,7 +127,7 @@ func runExplain(dsn string, client *explain.Client, query string, args []string)
 			client = explain.NewClient(db)
 		}
 
-		result, err := client.Run(context.Background(), query, args)
+		result, err := client.Run(context.Background(), mode, query, args)
 		return explainResultMsg{
 			client: client,
 			result: result,

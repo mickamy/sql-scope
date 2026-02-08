@@ -48,6 +48,29 @@ func TestDetectDriver(t *testing.T) {
 	}
 }
 
+func TestMode_String(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		mode explain.Mode
+		want string
+	}{
+		{name: "explain", mode: explain.Explain, want: "EXPLAIN"},
+		{name: "explain analyze", mode: explain.Analyze, want: "EXPLAIN ANALYZE"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := tt.mode.String(); got != tt.want {
+				t.Errorf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestNewClient(t *testing.T) {
 	t.Parallel()
 
@@ -77,7 +100,7 @@ func TestRun_InvalidDB(t *testing.T) {
 	_ = db.Close()
 
 	client := explain.NewClient(db)
-	_, err = client.Run(t.Context(), "SELECT 1", nil)
+	_, err = client.Run(t.Context(), explain.Explain, "SELECT 1", nil)
 	if err == nil {
 		t.Fatal("expected error from closed DB, got nil")
 	}

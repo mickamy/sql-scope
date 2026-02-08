@@ -33,13 +33,41 @@ func DetectDriver(dsn string) (string, error) {
 	return "", fmt.Errorf("cannot detect driver from DSN: %s", dsn)
 }
 
-// Result holds the output of an EXPLAIN ANALYZE query.
+// Mode selects between EXPLAIN and EXPLAIN ANALYZE.
+type Mode int
+
+const (
+	Explain Mode = iota // EXPLAIN (plan only)
+	Analyze             // EXPLAIN ANALYZE (plan + actual execution)
+)
+
+func (m Mode) String() string {
+	switch m {
+	case Explain:
+		return "EXPLAIN"
+	case Analyze:
+		return "EXPLAIN ANALYZE"
+	}
+	return "EXPLAIN"
+}
+
+func (m Mode) prefix() string {
+	switch m {
+	case Explain:
+		return "EXPLAIN "
+	case Analyze:
+		return "EXPLAIN ANALYZE "
+	}
+	return "EXPLAIN "
+}
+
+// Result holds the output of an EXPLAIN query.
 type Result struct {
 	Plan     string
 	Duration time.Duration
 }
 
-// Client wraps a database connection for running EXPLAIN ANALYZE queries.
+// Client wraps a database connection for running EXPLAIN queries.
 type Client struct {
 	db *sql.DB
 }
@@ -49,15 +77,15 @@ func NewClient(db *sql.DB) *Client {
 	return &Client{db: db}
 }
 
-// Run executes EXPLAIN ANALYZE for the given query with optional args.
-func (c *Client) Run(ctx context.Context, query string, args []string) (*Result, error) {
+// Run executes EXPLAIN or EXPLAIN ANALYZE for the given query with optional args.
+func (c *Client) Run(ctx context.Context, mode Mode, query string, args []string) (*Result, error) {
 	anyArgs := make([]any, len(args))
 	for i, a := range args {
 		anyArgs[i] = a
 	}
 
 	start := time.Now()
-	rows, err := c.db.QueryContext(ctx, "EXPLAIN ANALYZE "+query, anyArgs...)
+	rows, err := c.db.QueryContext(ctx, mode.prefix()+query, anyArgs...)
 	if err != nil {
 		return nil, fmt.Errorf("query: %w", err)
 	}
